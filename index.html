@@ -641,15 +641,8 @@ table.gc-table { width:100%; border-collapse:collapse; font-size:13px; }
                   <option value="group">By position</option>
                 </select>
               </div>
-              <div class="gc-form-group" style="margin-bottom:0; min-width:120px;">
-                <label>Show</label>
-                <select class="gc-select" id="matrixMetric" onchange="renderWorkloadMatrix()">
-                  <option value="forecast" selected>Forecast</option>
-                  <option value="actual">Actual</option>
-                </select>
-              </div>
-              <div class="gc-form-group" style="margin-bottom:0; min-width:240px;">
-                <label>Period</label>
+              <div class="gc-form-group" style="margin-bottom:0; min-width:340px;">
+                <label>Period · actual or forecast</label>
                 <select class="gc-select" id="matrixRange" onchange="renderWorkloadMatrix()"></select>
               </div>
               <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--gc-gray-40); padding-bottom:5px; cursor:pointer;"><input type="checkbox" id="matrixOnlyUsed" onchange="renderWorkloadMatrix()"> Only items with hours</label>
@@ -2387,17 +2380,31 @@ function matrixShortNames(users) {
   });
   return out;
 }
-// Single weeks start from the week being forecast in the current cycle.
+// One picker for what and when: every week is listed twice, as its Actual and
+// as its Forecast, so the choice itself says which of the two is on screen.
+// Option value = "<actual|forecast>|<w:week or r:weeks>". Newest first, starting
+// from the week being forecast in the current cycle — which has no Actual yet
+// (a week's actual is filed from its Friday 15:00, when the cycle rolls over).
 function populateMatrixPeriod(sel) {
   if (!sel || sel.options.length) return;
   const fw = submitThisMonday();
-  const weeks = [];
-  for (let i = 0; i < 52; i++) weeks.push(ymd(addDays(fw, -7 * i)));
-  const tag = i => i === 0 ? ' (current forecast)' : i === 1 ? ' (last actual)' : '';
-  const singles = weeks.map((w, i) => `<option value="w:${w}">W${isoWeekNumber(parseYmd(w))} · ${fmtWeekRange(w)}${tag(i)}</option>`).join('');
-  const ranges = [4, 8, 13, 26, 52].map(n => `<option value="r:${n}">Last ${n} weeks</option>`).join('');
+  const opt = (type, period, label, tag) => `<option value="${type}|${period}">${label} · ${type === 'actual' ? 'Actual' : 'Forecast'}${tag || ''}</option>`;
+  let singles = '';
+  for (let i = 0; i < 52; i++) {
+    const w = ymd(addDays(fw, -7 * i));
+    const label = `W${isoWeekNumber(parseYmd(w))} · ${fmtWeekRange(w)}`;
+    if (i > 0) singles += opt('actual', 'w:' + w, label, i === 1 ? ' (latest)' : '');
+    singles += opt('forecast', 'w:' + w, label, i === 0 ? ' (current)' : '');
+  }
+  const ranges = [4, 8, 13, 26, 52].map(n => opt('actual', 'r:' + n, `Last ${n} weeks`) + opt('forecast', 'r:' + n, `Last ${n} weeks`)).join('');
   sel.innerHTML = `<optgroup label="Single week">${singles}</optgroup><optgroup label="Ranges">${ranges}</optgroup>`;
-  sel.value = 'w:' + weeks[0];
+  sel.value = 'forecast|w:' + ymd(fw);
+}
+// What the picker asks for; anything unexpected falls back to the current forecast.
+function matrixSelection() {
+  const sel = document.getElementById('matrixRange');
+  const [type, period] = String((sel && sel.value) || '').split('|');
+  return { metric: type === 'actual' ? 'actual' : 'forecast', weeks: periodWeeks(period || 'w:' + ymd(submitThisMonday())) };
 }
 // green up to the weekly target (× weeks), amber up to +40%, red above.
 function loadClass(h, weeksN) {
@@ -2408,9 +2415,7 @@ function loadClass(h, weeksN) {
 function fmtNum(h) { return (Number(h) || 0).toFixed(1).replace(/\.0$/, ''); }
 function workloadMatrixData() {
   const mode = (document.getElementById('matrixMode') || {}).value === 'group' ? 'group' : 'person';
-  const metric = (document.getElementById('matrixMetric') || {}).value === 'actual' ? 'actual' : 'forecast';
-  const sel = document.getElementById('matrixRange');
-  const weeks = periodWeeks(sel && sel.value ? sel.value : 'w:' + ymd(submitThisMonday()));
+  const { metric, weeks } = matrixSelection();
   const weekSet = new Set(weeks);
   const onlyUsed = !!(document.getElementById('matrixOnlyUsed') || {}).checked;
   // Same people as the other team views: approved and logging hours, most senior first.
